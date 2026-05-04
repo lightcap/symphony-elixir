@@ -4,6 +4,8 @@ defmodule SymphonyElixir.Codex.DynamicToolTest do
   alias SymphonyElixir.Codex.DynamicTool
 
   test "tool_specs advertises the linear_graphql input contract" do
+    assert [] = DynamicTool.tool_specs()
+
     assert [
              %{
                "description" => description,
@@ -17,13 +19,13 @@ defmodule SymphonyElixir.Codex.DynamicToolTest do
                },
                "name" => "linear_graphql"
              }
-           ] = DynamicTool.tool_specs()
+           ] = DynamicTool.tool_specs(linear_graphql_enabled: true)
 
     assert description =~ "Linear"
   end
 
   test "unsupported tools return a failure payload with the supported tool list" do
-    response = DynamicTool.execute("not_a_real_tool", %{})
+    response = DynamicTool.execute("not_a_real_tool", %{}, linear_graphql_enabled: true)
 
     assert response["success"] == false
 
@@ -52,6 +54,7 @@ defmodule SymphonyElixir.Codex.DynamicToolTest do
           "query" => "query Viewer { viewer { id } }",
           "variables" => %{"includeTeams" => false}
         },
+        linear_graphql_enabled: true,
         linear_client: fn query, variables, opts ->
           send(test_pid, {:linear_client_called, query, variables, opts})
           {:ok, %{"data" => %{"viewer" => %{"id" => "usr_123"}}}}
@@ -72,6 +75,7 @@ defmodule SymphonyElixir.Codex.DynamicToolTest do
       DynamicTool.execute(
         "linear_graphql",
         "  query Viewer { viewer { id } }  ",
+        linear_graphql_enabled: true,
         linear_client: fn query, variables, opts ->
           send(test_pid, {:linear_client_called, query, variables, opts})
           {:ok, %{"data" => %{"viewer" => %{"id" => "usr_456"}}}}
@@ -89,6 +93,7 @@ defmodule SymphonyElixir.Codex.DynamicToolTest do
       DynamicTool.execute(
         "linear_graphql",
         %{"query" => "query Viewer { viewer { id } }", "operationName" => "Viewer"},
+        linear_graphql_enabled: true,
         linear_client: fn query, variables, opts ->
           send(test_pid, {:linear_client_called, query, variables, opts})
           {:ok, %{"data" => %{"viewer" => %{"id" => "usr_789"}}}}
@@ -111,6 +116,7 @@ defmodule SymphonyElixir.Codex.DynamicToolTest do
       DynamicTool.execute(
         "linear_graphql",
         %{"query" => query},
+        linear_graphql_enabled: true,
         linear_client: fn forwarded_query, variables, opts ->
           send(test_pid, {:linear_client_called, forwarded_query, variables, opts})
           {:ok, %{"errors" => [%{"message" => "Must provide operation name if query contains multiple operations."}]}}
@@ -122,8 +128,47 @@ defmodule SymphonyElixir.Codex.DynamicToolTest do
     assert response["success"] == false
   end
 
+  test "linear_graphql allows read-only queries containing mutation text" do
+    test_pid = self()
+
+    query = ~S|query Search { issues(filter: { title: { contains: "mutation" } }) { nodes { id } } }|
+
+    response =
+      DynamicTool.execute(
+        "linear_graphql",
+        %{"query" => query},
+        linear_graphql_enabled: true,
+        linear_client: fn forwarded_query, variables, opts ->
+          send(test_pid, {:linear_client_called, forwarded_query, variables, opts})
+          {:ok, %{"data" => %{"issues" => %{"nodes" => []}}}}
+        end
+      )
+
+    assert_received {:linear_client_called, ^query, %{}, []}
+    assert response["success"] == true
+  end
+
+  test "linear_graphql allows read-only queries named mutation" do
+    test_pid = self()
+    query = "query mutation { viewer { id } }"
+
+    response =
+      DynamicTool.execute(
+        "linear_graphql",
+        %{"query" => query},
+        linear_graphql_enabled: true,
+        linear_client: fn forwarded_query, variables, opts ->
+          send(test_pid, {:linear_client_called, forwarded_query, variables, opts})
+          {:ok, %{"data" => %{"viewer" => %{"id" => "usr_123"}}}}
+        end
+      )
+
+    assert_received {:linear_client_called, ^query, %{}, []}
+    assert response["success"] == true
+  end
+
   test "linear_graphql rejects blank raw query strings even when using the default client" do
-    response = DynamicTool.execute("linear_graphql", "   ")
+    response = DynamicTool.execute("linear_graphql", "   ", linear_graphql_enabled: true)
 
     assert response["success"] == false
 
@@ -139,6 +184,8 @@ defmodule SymphonyElixir.Codex.DynamicToolTest do
       DynamicTool.execute(
         "linear_graphql",
         %{"query" => "mutation BadMutation { nope }"},
+        linear_graphql_enabled: true,
+        linear_graphql_allow_mutations: true,
         linear_client: fn _query, _variables, _opts ->
           {:ok, %{"errors" => [%{"message" => "Unknown field `nope`"}], "data" => nil}}
         end
@@ -157,6 +204,7 @@ defmodule SymphonyElixir.Codex.DynamicToolTest do
       DynamicTool.execute(
         "linear_graphql",
         %{"query" => "query Viewer { viewer { id } }"},
+        linear_graphql_enabled: true,
         linear_client: fn _query, _variables, _opts ->
           {:ok, %{errors: [%{message: "boom"}], data: nil}}
         end
@@ -170,6 +218,7 @@ defmodule SymphonyElixir.Codex.DynamicToolTest do
       DynamicTool.execute(
         "linear_graphql",
         %{"variables" => %{"commentId" => "comment-1"}},
+        linear_graphql_enabled: true,
         linear_client: fn _query, _variables, _opts ->
           flunk("linear client should not be called when arguments are invalid")
         end
@@ -187,6 +236,7 @@ defmodule SymphonyElixir.Codex.DynamicToolTest do
       DynamicTool.execute(
         "linear_graphql",
         %{"query" => "   "},
+        linear_graphql_enabled: true,
         linear_client: fn _query, _variables, _opts ->
           flunk("linear client should not be called when the query is blank")
         end
@@ -200,6 +250,7 @@ defmodule SymphonyElixir.Codex.DynamicToolTest do
       DynamicTool.execute(
         "linear_graphql",
         [:not, :valid],
+        linear_graphql_enabled: true,
         linear_client: fn _query, _variables, _opts ->
           flunk("linear client should not be called when arguments are invalid")
         end
@@ -219,6 +270,7 @@ defmodule SymphonyElixir.Codex.DynamicToolTest do
       DynamicTool.execute(
         "linear_graphql",
         %{"query" => "query Viewer { viewer { id } }", "variables" => ["bad"]},
+        linear_graphql_enabled: true,
         linear_client: fn _query, _variables, _opts ->
           flunk("linear client should not be called when variables are invalid")
         end
@@ -238,6 +290,7 @@ defmodule SymphonyElixir.Codex.DynamicToolTest do
       DynamicTool.execute(
         "linear_graphql",
         %{"query" => "query Viewer { viewer { id } }"},
+        linear_graphql_enabled: true,
         linear_client: fn _query, _variables, _opts -> {:error, :missing_linear_api_token} end
       )
 
@@ -253,6 +306,7 @@ defmodule SymphonyElixir.Codex.DynamicToolTest do
       DynamicTool.execute(
         "linear_graphql",
         %{"query" => "query Viewer { viewer { id } }"},
+        linear_graphql_enabled: true,
         linear_client: fn _query, _variables, _opts -> {:error, {:linear_api_status, 503}} end
       )
 
@@ -267,6 +321,7 @@ defmodule SymphonyElixir.Codex.DynamicToolTest do
       DynamicTool.execute(
         "linear_graphql",
         %{"query" => "query Viewer { viewer { id } }"},
+        linear_graphql_enabled: true,
         linear_client: fn _query, _variables, _opts -> {:error, {:linear_api_request, :timeout}} end
       )
 
@@ -283,6 +338,7 @@ defmodule SymphonyElixir.Codex.DynamicToolTest do
       DynamicTool.execute(
         "linear_graphql",
         %{"query" => "query Viewer { viewer { id } }"},
+        linear_graphql_enabled: true,
         linear_client: fn _query, _variables, _opts -> {:error, :boom} end
       )
 
@@ -301,10 +357,63 @@ defmodule SymphonyElixir.Codex.DynamicToolTest do
       DynamicTool.execute(
         "linear_graphql",
         %{"query" => "query Viewer { viewer { id } }"},
+        linear_graphql_enabled: true,
         linear_client: fn _query, _variables, _opts -> {:ok, :ok} end
       )
 
     assert response["success"] == true
     assert response["output"] == ":ok"
+  end
+
+  test "linear_graphql is disabled unless explicitly enabled" do
+    response = DynamicTool.execute("linear_graphql", %{"query" => "query Viewer { viewer { id } }"})
+
+    assert response["success"] == false
+
+    assert Jason.decode!(response["output"]) == %{
+             "error" => %{
+               "message" => "`linear_graphql` is disabled. Set `codex.linear_graphql_enabled: true` to expose it to Codex."
+             }
+           }
+  end
+
+  test "linear_graphql rejects mutations unless explicitly allowed" do
+    response =
+      DynamicTool.execute(
+        "linear_graphql",
+        %{"query" => "mutation UpdateIssue { issueUpdate(id: \"issue-1\", input: {}) { success } }"},
+        linear_graphql_enabled: true,
+        linear_client: fn _query, _variables, _opts ->
+          flunk("linear client should not be called when mutations are disabled")
+        end
+      )
+
+    assert response["success"] == false
+
+    assert Jason.decode!(response["output"]) == %{
+             "error" => %{
+               "message" => "`linear_graphql` mutations are disabled. Set `codex.linear_graphql_allow_mutations: true` only for trusted workflows that need Linear writes."
+             }
+           }
+  end
+
+  test "linear_graphql detects mutations after carriage-return comments" do
+    response =
+      DynamicTool.execute(
+        "linear_graphql",
+        %{"query" => "# comment\rmutation UpdateIssue { issueUpdate(id: \"issue-1\", input: {}) { success } }"},
+        linear_graphql_enabled: true,
+        linear_client: fn _query, _variables, _opts ->
+          flunk("linear client should not be called when mutations follow CR comments")
+        end
+      )
+
+    assert response["success"] == false
+
+    assert Jason.decode!(response["output"]) == %{
+             "error" => %{
+               "message" => "`linear_graphql` mutations are disabled. Set `codex.linear_graphql_allow_mutations: true` only for trusted workflows that need Linear writes."
+             }
+           }
   end
 end

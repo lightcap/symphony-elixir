@@ -53,7 +53,24 @@ defmodule SymphonyElixir.WorkspaceAndConfigTest do
     assert {:ok, second_workspace} = Workspace.create_for_issue("MT/Det")
 
     assert first_workspace == second_workspace
-    assert Path.basename(first_workspace) == "MT_Det"
+    assert Path.basename(first_workspace) =~ ~r/^MT_Det-[0-9a-f]{12}$/
+  end
+
+  test "workspace identifiers include a hash when sanitized names could collide" do
+    workspace_root =
+      Path.join(
+        System.tmp_dir!(),
+        "symphony-elixir-workspace-collision-#{System.unique_integer([:positive])}"
+      )
+
+    write_workflow_file!(Workflow.workflow_file_path(), workspace_root: workspace_root)
+
+    assert {:ok, sanitized_workspace} = Workspace.create_for_issue("MT/Det")
+    assert {:ok, literal_workspace} = Workspace.create_for_issue("MT_Det")
+
+    assert sanitized_workspace != literal_workspace
+    assert Path.basename(sanitized_workspace) =~ ~r/^MT_Det-[0-9a-f]{12}$/
+    assert Path.basename(literal_workspace) == "MT_Det"
   end
 
   test "workspace reuses existing issue directory without deleting local changes" do
@@ -458,6 +475,53 @@ defmodule SymphonyElixir.WorkspaceAndConfigTest do
     assert log =~ "Variable \\\"$ids\\\" got invalid value"
   end
 
+  test "linear client redacts secret fields in binary error bodies" do
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, {:linear_api_status, 401}} =
+                 Client.graphql(
+                   "query Viewer { viewer { id } }",
+                   %{},
+                   request_fun: fn _payload, _headers ->
+                     {:ok,
+                      %{
+                        status: 401,
+                        body: ~s({"error":"unauthorized","accessToken":"secret-access-token","tokenUsage":{"totalTokens":10}})
+                      }}
+                   end
+                 )
+      end)
+
+    assert log =~ "Linear GraphQL request failed status=401"
+    assert log =~ "[REDACTED]"
+    assert log =~ "tokenUsage"
+    refute log =~ "secret-access-token"
+  end
+
+  test "linear client redacts secret fields in non-json text error bodies" do
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, {:linear_api_status, 401}} =
+                 Client.graphql(
+                   "query Viewer { viewer { id } }",
+                   %{},
+                   request_fun: fn _payload, _headers ->
+                     {:ok,
+                      %{
+                        status: 401,
+                        body: "accessToken=secret-access-token refresh_token: secret-refresh api_key secret-key tokenUsage=10"
+                      }}
+                   end
+                 )
+      end)
+
+    assert log =~ "[REDACTED]"
+    assert log =~ "tokenUsage=10"
+    refute log =~ "secret-access-token"
+    refute log =~ "secret-refresh"
+    refute log =~ "secret-key"
+  end
+
   test "orchestrator sorts dispatch by priority then oldest created_at" do
     issue_same_priority_older = %Issue{
       id: "issue-old-high",
@@ -745,6 +809,8 @@ defmodule SymphonyElixir.WorkspaceAndConfigTest do
     assert config.worker.max_concurrent_agents_per_host == nil
     assert config.agent.max_concurrent_agents == 10
     assert config.codex.command == "codex app-server"
+    assert config.codex.linear_graphql_enabled == false
+    assert config.codex.linear_graphql_allow_mutations == false
 
     assert config.codex.approval_policy == %{
              "reject" => %{
@@ -798,12 +864,16 @@ defmodule SymphonyElixir.WorkspaceAndConfigTest do
       codex_turn_sandbox_policy: %{
         type: "workspaceWrite",
         writableRoots: [explicit_workspace, explicit_cache]
-      }
+      },
+      codex_linear_graphql_enabled: true,
+      codex_linear_graphql_allow_mutations: true
     )
 
     config = Config.settings!()
     assert config.codex.approval_policy == "on-request"
     assert config.codex.thread_sandbox == "workspace-write"
+    assert config.codex.linear_graphql_enabled == true
+    assert config.codex.linear_graphql_allow_mutations == true
 
     assert Config.codex_turn_sandbox_policy(explicit_workspace) == %{
              "type" => "workspaceWrite",
@@ -845,6 +915,8 @@ defmodule SymphonyElixir.WorkspaceAndConfigTest do
       observability_enabled: "maybe",
       observability_refresh_ms: %{bad: true},
       observability_render_interval_ms: %{bad: true},
+      codex_linear_graphql_enabled: "maybe",
+      codex_linear_graphql_allow_mutations: "maybe",
       server_port: -1,
       server_host: 123
     )

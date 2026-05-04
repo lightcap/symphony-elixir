@@ -7,6 +7,8 @@ defmodule SymphonyElixir.Workspace do
   alias SymphonyElixir.{Config, PathSafety, SSH}
 
   @remote_workspace_marker "__SYMPHONY_WORKSPACE__"
+  @workspace_identifier_prefix_chars 80
+  @workspace_identifier_hash_chars 12
 
   @type worker_host :: String.t() | nil
 
@@ -204,7 +206,34 @@ defmodule SymphonyElixir.Workspace do
   end
 
   defp safe_identifier(identifier) do
-    String.replace(identifier || "issue", ~r/[^a-zA-Z0-9._-]/, "_")
+    raw_identifier = identifier || "issue"
+    raw_identifier = to_string(raw_identifier)
+    base_identifier = normalize_identifier_segment(raw_identifier)
+
+    if base_identifier == raw_identifier and String.length(base_identifier) <= @workspace_identifier_prefix_chars do
+      base_identifier
+    else
+      "#{truncate_identifier_segment(base_identifier)}-#{identifier_hash(raw_identifier)}"
+    end
+  end
+
+  defp normalize_identifier_segment(identifier) when is_binary(identifier) do
+    identifier
+    |> String.replace(~r/[^a-zA-Z0-9._-]/, "_")
+    |> case do
+      segment when segment in ["", ".", ".."] -> "issue"
+      segment -> segment
+    end
+  end
+
+  defp truncate_identifier_segment(identifier) when is_binary(identifier) do
+    String.slice(identifier, 0, @workspace_identifier_prefix_chars)
+  end
+
+  defp identifier_hash(identifier) when is_binary(identifier) do
+    :crypto.hash(:sha256, identifier)
+    |> Base.encode16(case: :lower)
+    |> String.slice(0, @workspace_identifier_hash_chars)
   end
 
   defp maybe_run_after_create_hook(workspace, issue_context, created?, worker_host) do

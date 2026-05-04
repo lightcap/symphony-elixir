@@ -20,8 +20,8 @@ This directory contains the current Elixir/OTP implementation of Symphony, based
 4. Sends a workflow prompt to Codex
 5. Keeps Codex working on the issue until the work is done
 
-During app-server sessions, Symphony also serves a client-side `linear_graphql` tool so that repo
-skills can make raw Linear GraphQL calls.
+When explicitly enabled, Symphony also serves a client-side `linear_graphql` tool during app-server
+sessions so that repo skills can make raw Linear GraphQL calls.
 
 If a claimed issue moves to a terminal state (`Done`, `Closed`, `Cancelled`, or `Duplicate`),
 Symphony stops the active agent for that issue and cleans up matching workspaces.
@@ -35,7 +35,7 @@ Symphony stops the active agent for that issue and cleans up matching workspaces
 3. Copy this directory's `WORKFLOW.md` to your repo.
 4. Optionally copy the `commit`, `push`, `pull`, `land`, and `linear` skills to your repo.
    - The `linear` skill expects Symphony's `linear_graphql` app-server tool for raw Linear GraphQL
-     operations such as comment editing or upload flows.
+     operations such as comment editing or upload flows; enable it explicitly in trusted workflows.
 5. Customize the copied `WORKFLOW.md` file for your project.
    - To get your project's slug, right-click the project and copy its URL. The slug is part of the
      URL.
@@ -100,6 +100,7 @@ agent:
   max_turns: 20
 codex:
   command: codex app-server
+  linear_graphql_enabled: false
 ---
 
 You are working on a Linear issue {{ issue.identifier }}.
@@ -114,11 +115,16 @@ Notes:
   - `codex.approval_policy` defaults to `{"reject":{"sandbox_approval":true,"rules":true,"mcp_elicitations":true}}`
   - `codex.thread_sandbox` defaults to `workspace-write`
   - `codex.turn_sandbox_policy` defaults to a `workspaceWrite` policy rooted at the current issue workspace
+  - `codex.linear_graphql_enabled` defaults to `false`
+  - `codex.linear_graphql_allow_mutations` defaults to `false`
 - Supported `codex.approval_policy` values depend on the targeted Codex app-server version. In the current local Codex schema, string values include `untrusted`, `on-failure`, `on-request`, and `never`, and object-form `reject` is also supported.
 - Supported `codex.thread_sandbox` values: `read-only`, `workspace-write`, `danger-full-access`.
 - When `codex.turn_sandbox_policy` is set explicitly, Symphony passes the map through to Codex
   unchanged. Compatibility then depends on the targeted Codex app-server version rather than local
   Symphony validation.
+- Set `codex.linear_graphql_enabled: true` only when the workflow needs Codex to call Linear GraphQL.
+- Set `codex.linear_graphql_allow_mutations: true` only for trusted workflows that need Linear writes
+  such as status updates or comments. Queries remain available without this mutation opt-in.
 - `agent.max_turns` caps how many back-to-back Codex turns Symphony will run in a single agent
   invocation when a turn completes normally but the issue is still in an active state. Default: `20`.
 - If the Markdown body is blank, Symphony uses a default prompt template that includes the issue
@@ -150,6 +156,16 @@ codex:
   reload error until the file is fixed.
 - `server.port` or CLI `--port` enables the optional Phoenix LiveView dashboard and JSON API at
   `/`, `/api/v1/state`, `/api/v1/<issue_identifier>`, and `/api/v1/refresh`.
+
+## Runtime Safety Notes
+
+- Workspace directory names include a short hash when an issue identifier needs sanitizing, avoiding
+  collisions such as `MT/1` and `MT_1`.
+- Terminal-state cleanup stops the active worker before removing its workspace.
+- Observability snapshots redact common secret-bearing fields before storing or exposing Codex event
+  payload summaries.
+- Local hooks and `codex.command` are trusted operator configuration and run as shell commands inside
+  the workspace. Keep workflow files and hook sources under the same trust boundary as the host.
 
 ## Web dashboard
 
