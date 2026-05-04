@@ -19,6 +19,8 @@
 # Local runtime logs.
 /log/
 /logs/
+/WORKFLOW.md
+/WORKFLOW.local.md
 
 # If the VM crashes, it generates a dump, let's ignore it too.
 erl_crash.dump

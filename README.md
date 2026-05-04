@@ -32,11 +32,11 @@ Symphony stops the active agent for that issue and cleans up matching workspaces
    [Harness engineering](https://openai.com/index/harness-engineering/).
 2. Get a new personal token in Linear via Settings → Security & access → Personal API keys, and
    set it as the `LINEAR_API_KEY` environment variable.
-3. Copy this directory's `WORKFLOW.md` to your repo.
+3. Copy this directory's `WORKFLOW.example.md` to `WORKFLOW.md` in the repo where you run Symphony.
 4. Optionally copy the `commit`, `push`, `pull`, `land`, and `linear` skills to your repo.
    - The `linear` skill expects Symphony's `linear_graphql` app-server tool for raw Linear GraphQL
      operations such as comment editing or upload flows; enable it explicitly in trusted workflows.
-5. Customize the copied `WORKFLOW.md` file for your project.
+5. Customize the copied `WORKFLOW.md` file for your project. Local `WORKFLOW.md` files are ignored by git.
    - To get your project's slug, right-click the project and copy its URL. The slug is part of the
      URL.
    - When creating a workflow based on this repo, note that it depends on non-standard Linear
@@ -56,13 +56,17 @@ mise exec -- elixir --version
 ## Run
 
 ```bash
-git clone https://github.com/openai/symphony
-cd symphony/elixir
+git clone https://github.com/lightcap/symphony-elixir
+cd symphony-elixir
 mise trust
 mise install
 mise exec -- mix setup
 mise exec -- mix build
-mise exec -- ./bin/symphony ./WORKFLOW.md
+cp WORKFLOW.example.md WORKFLOW.md
+$EDITOR WORKFLOW.md
+mise exec -- ./bin/symphony \
+  --i-understand-that-this-will-be-running-without-the-usual-guardrails \
+  ./WORKFLOW.md
 ```
 
 ## Configuration
@@ -180,7 +184,7 @@ The observability UI now runs on a minimal Phoenix stack:
 
 - `lib/`: application code and Mix tasks
 - `test/`: ExUnit coverage for runtime behavior
-- `WORKFLOW.md`: in-repo workflow contract used by local runs
+- `WORKFLOW.example.md`: tracked workflow example; copy it to ignored `WORKFLOW.md` for local runs
 - `../.codex/`: repository-local Codex skills and setup helpers
 
 ## Testing
@@ -193,7 +197,6 @@ Run the real external end-to-end test only when you want Symphony to create disp
 resources and launch a real `codex app-server` session:
 
 ```bash
-cd elixir
 export LINEAR_API_KEY=...
 make e2e
 ```
