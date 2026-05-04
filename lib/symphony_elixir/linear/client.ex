@@ -4,7 +4,7 @@ defmodule SymphonyElixir.Linear.Client do
   """
 
   require Logger
-  alias SymphonyElixir.{Config, Linear.Issue}
+  alias SymphonyElixir.{Config, Linear.Issue, Redaction}
 
   @issue_page_size 50
   @max_error_body_log_bytes 1_000
@@ -360,6 +360,7 @@ defmodule SymphonyElixir.Linear.Client do
 
   defp summarize_error_body(body) when is_binary(body) do
     body
+    |> redact_error_body_string()
     |> String.replace(~r/\s+/, " ")
     |> String.trim()
     |> truncate_error_body()
@@ -368,8 +369,21 @@ defmodule SymphonyElixir.Linear.Client do
 
   defp summarize_error_body(body) do
     body
+    |> Redaction.redact(max_string_chars: @max_error_body_log_bytes)
     |> inspect(limit: 20, printable_limit: @max_error_body_log_bytes)
     |> truncate_error_body()
+  end
+
+  defp redact_error_body_string(body) when is_binary(body) do
+    case Jason.decode(body) do
+      {:ok, decoded} ->
+        decoded
+        |> Redaction.redact(max_string_chars: @max_error_body_log_bytes)
+        |> Jason.encode!()
+
+      {:error, _reason} ->
+        Redaction.redact_text(body, max_string_chars: @max_error_body_log_bytes)
+    end
   end
 
   defp truncate_error_body(body) when is_binary(body) do

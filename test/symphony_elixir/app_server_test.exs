@@ -387,7 +387,8 @@ defmodule SymphonyElixir.AppServerTest do
       write_workflow_file!(Workflow.workflow_file_path(),
         workspace_root: workspace_root,
         codex_command: "#{codex_binary} app-server",
-        codex_approval_policy: "never"
+        codex_approval_policy: "never",
+        codex_linear_graphql_enabled: true
       )
 
       issue = %Issue{

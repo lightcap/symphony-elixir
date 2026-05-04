@@ -101,6 +101,154 @@ defmodule SymphonyElixir.OrchestratorStatusTest do
            }
   end
 
+  test "orchestrator redacts sensitive codex payload fields before exposing snapshots" do
+    issue_id = "issue-redaction"
+
+    issue = %Issue{
+      id: issue_id,
+      identifier: "MT-188R",
+      title: "Redaction test",
+      state: "In Progress"
+    }
+
+    orchestrator_name = Module.concat(__MODULE__, :RedactionOrchestrator)
+    {:ok, pid} = Orchestrator.start_link(name: orchestrator_name)
+
+    on_exit(fn ->
+      if Process.alive?(pid) do
+        Process.exit(pid, :normal)
+      end
+    end)
+
+    initial_state = :sys.get_state(pid)
+
+    running_entry = %{
+      pid: self(),
+      ref: make_ref(),
+      identifier: issue.identifier,
+      issue: issue,
+      session_id: nil,
+      turn_count: 0,
+      last_codex_message: nil,
+      last_codex_timestamp: nil,
+      last_codex_event: nil,
+      started_at: DateTime.utc_now()
+    }
+
+    :sys.replace_state(pid, fn _ ->
+      initial_state
+      |> Map.put(:running, %{issue_id => running_entry})
+      |> Map.put(:claimed, MapSet.put(initial_state.claimed, issue_id))
+    end)
+
+    now = DateTime.utc_now()
+
+    send(
+      pid,
+      {:codex_worker_update, issue_id,
+       %{
+         event: :notification,
+         payload: %{
+           "method" => "account/chatgptAuthTokens/refresh",
+           "params" => %{
+             "accessToken" => "secret-access-token",
+             "refresh_token" => "secret-refresh-token",
+             "tokenUsage" => %{"totalTokens" => 10}
+           }
+         },
+         timestamp: now
+       }}
+    )
+
+    assert %{running: [snapshot_entry]} = GenServer.call(pid, :snapshot)
+
+    assert snapshot_entry.last_codex_message.message == %{
+             "method" => "account/chatgptAuthTokens/refresh",
+             "params" => %{
+               "accessToken" => "[REDACTED]",
+               "refresh_token" => "[REDACTED]",
+               "tokenUsage" => %{"totalTokens" => 10}
+             }
+           }
+  end
+
+  test "orchestrator redacts values from sensitive env vars without redacting all env values" do
+    sensitive_env_key = "SYMPHONY_TEST_OBSERVABILITY_API_TOKEN_#{System.unique_integer([:positive])}"
+    public_env_key = "SYMPHONY_TEST_OBSERVABILITY_PUBLIC_VALUE_#{System.unique_integer([:positive])}"
+    sensitive_env_value = "symphony-secret-token-#{System.unique_integer([:positive])}"
+    public_env_value = "symphony-public-value-#{System.unique_integer([:positive])}"
+
+    previous_sensitive_value = System.get_env(sensitive_env_key)
+    previous_public_value = System.get_env(public_env_key)
+
+    System.put_env(sensitive_env_key, sensitive_env_value)
+    System.put_env(public_env_key, public_env_value)
+
+    on_exit(fn ->
+      restore_env(sensitive_env_key, previous_sensitive_value)
+      restore_env(public_env_key, previous_public_value)
+    end)
+
+    issue_id = "issue-env-redaction"
+
+    issue = %Issue{
+      id: issue_id,
+      identifier: "MT-188E",
+      title: "Env redaction test",
+      state: "In Progress"
+    }
+
+    orchestrator_name = Module.concat(__MODULE__, :EnvRedactionOrchestrator)
+    {:ok, pid} = Orchestrator.start_link(name: orchestrator_name)
+
+    on_exit(fn ->
+      if Process.alive?(pid) do
+        Process.exit(pid, :normal)
+      end
+    end)
+
+    initial_state = :sys.get_state(pid)
+
+    running_entry = %{
+      pid: self(),
+      ref: make_ref(),
+      identifier: issue.identifier,
+      issue: issue,
+      session_id: nil,
+      turn_count: 0,
+      last_codex_message: nil,
+      last_codex_timestamp: nil,
+      last_codex_event: nil,
+      started_at: DateTime.utc_now()
+    }
+
+    :sys.replace_state(pid, fn _ ->
+      initial_state
+      |> Map.put(:running, %{issue_id => running_entry})
+      |> Map.put(:claimed, MapSet.put(initial_state.claimed, issue_id))
+    end)
+
+    send(
+      pid,
+      {:codex_worker_update, issue_id,
+       %{
+         event: :notification,
+         payload: %{
+           "method" => "item/commandExecution/outputDelta",
+           "params" => %{
+             "outputDelta" => "secret=#{sensitive_env_value} public=#{public_env_value}"
+           }
+         },
+         timestamp: DateTime.utc_now()
+       }}
+    )
+
+    assert %{running: [snapshot_entry]} = GenServer.call(pid, :snapshot)
+
+    assert get_in(snapshot_entry.last_codex_message.message, ["params", "outputDelta"]) ==
+             "secret=[REDACTED] public=#{public_env_value}"
+  end
+
   test "orchestrator snapshot tracks codex thread totals and app-server pid" do
     issue_id = "issue-usage-snapshot"
 

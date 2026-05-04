@@ -7,7 +7,7 @@ defmodule SymphonyElixir.Orchestrator do
   require Logger
   import Bitwise, only: [<<<: 2]
 
-  alias SymphonyElixir.{AgentRunner, Config, StatusDashboard, Tracker, Workspace}
+  alias SymphonyElixir.{AgentRunner, Config, Redaction, StatusDashboard, Tracker, Workspace}
   alias SymphonyElixir.Linear.Issue
 
   @continuation_retry_delay_ms 1_000
@@ -20,6 +20,7 @@ defmodule SymphonyElixir.Orchestrator do
     total_tokens: 0,
     seconds_running: 0
   }
+  @max_observability_string_chars 4_000
 
   defmodule State do
     @moduledoc """
@@ -421,16 +422,16 @@ defmodule SymphonyElixir.Orchestrator do
         state = record_session_completion_totals(state, running_entry)
         worker_host = Map.get(running_entry, :worker_host)
 
-        if cleanup_workspace do
-          cleanup_issue_workspace(identifier, worker_host)
-        end
-
         if is_pid(pid) do
           terminate_task(pid)
         end
 
         if is_reference(ref) do
           Process.demonitor(ref, [:flush])
+        end
+
+        if cleanup_workspace do
+          cleanup_issue_workspace(identifier, worker_host)
         end
 
         %{
@@ -1238,9 +1239,13 @@ defmodule SymphonyElixir.Orchestrator do
   defp summarize_codex_update(update) do
     %{
       event: update[:event],
-      message: update[:payload] || update[:raw],
+      message: summarize_observability_message(update[:payload] || update[:raw]),
       timestamp: update[:timestamp]
     }
+  end
+
+  defp summarize_observability_message(message) do
+    Redaction.redact(message, max_string_chars: @max_observability_string_chars)
   end
 
   defp schedule_tick(%State{} = state, delay_ms) when is_integer(delay_ms) and delay_ms >= 0 do

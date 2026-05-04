@@ -32,6 +32,10 @@ codex:
   command: codex --config shell_environment_policy.inherit=all --config 'model="gpt-5.5"' --config model_reasoning_effort=xhigh app-server
   approval_policy: never
   thread_sandbox: workspace-write
+  # This repo workflow intentionally allows trusted Linear writes so bundled skills can update
+  # comments and issue state. Keep these false for untrusted workflows.
+  linear_graphql_enabled: true
+  linear_graphql_allow_mutations: true
   turn_sandbox_policy:
     type: workspaceWrite
 ---
